@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "iwq-dispatcher"
+version = "0.1.0"
+description = "Part 2 worker spawner and substrate orchestrator for Idea Work Queue (bilterm, cvm, darkos, mad, mads, prov-vm, om1)."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+authors = [
+    { name = "Bill Sommers" },
+]
+keywords = ["dispatcher", "bilterm", "cvm", "darkos", "work-queue", "mcp", "dark-factory"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/bsommers/iwq-dispatcher"
+Repository = "https://github.com/bsommers/iwq-dispatcher"
+
+[project.scripts]
+iwq-dispatch = "iwq_dispatcher.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
