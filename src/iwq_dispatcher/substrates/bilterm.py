@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Sequence
 
+from ..http_util import urlopen_loopback_safe
 from ..models import DispatcherError
 
 
@@ -95,6 +96,15 @@ class BiltermHttpClient:
             return self.token_path.read_text(encoding="utf-8").strip()
         raise DispatcherError(f"bilterm bearer token not found at {self.token_path}")
 
+    def is_available(self) -> bool:
+        """Return True iff bearer token loads and workspace.status succeeds without RPC error."""
+        try:
+            self.load_token()
+            resp = self.rpc("workspace.status")
+        except (DispatcherError, ValueError, json.JSONDecodeError):
+            return False
+        return isinstance(resp, dict) and "error" not in resp
+
     def rpc(self, method: str, params: dict[str, Any] | None = None, req_id: int = 1) -> dict[str, Any]:
         """Call POST /rpc on bilterm daemon with Bearer token."""
         token = self.load_token()
@@ -105,7 +115,13 @@ class BiltermHttpClient:
         req.add_header("Content-Type", "application/json")
         req.add_header("Authorization", f"Bearer {token}")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urlopen_loopback_safe(req, timeout=self.timeout) as resp:
                 return dict(json.loads(resp.read().decode("utf-8")))
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as exc:
+        except urllib.error.HTTPError as err:
+            try:
+                raw = err.read().decode("utf-8", errors="replace")
+            finally:
+                err.close()
+            raise DispatcherError(f"bilterm RPC failed ({method}): HTTP {err.code}: {raw}") from err
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise DispatcherError(f"bilterm RPC failed ({method}): {exc}") from exc

@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 from typing import Any, Protocol, Sequence
 
+from .http_util import urlopen_loopback_safe
 from .models import DispatcherError
 
 
@@ -70,10 +71,13 @@ class HttpIwqClient:
         if payload is not None:
             req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urlopen_loopback_safe(req, timeout=self.timeout) as resp:
                 return dict(json.loads(resp.read().decode("utf-8")))
         except urllib.error.HTTPError as err:
-            raw = err.read().decode("utf-8", errors="replace")
+            try:
+                raw = err.read().decode("utf-8", errors="replace")
+            finally:
+                err.close()
             raise DispatcherError(f"iwq HTTP {err.code} on {path}: {raw}") from err
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise DispatcherError(f"iwq HTTP unreachable ({url}): {exc}") from exc

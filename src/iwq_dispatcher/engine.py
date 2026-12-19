@@ -15,6 +15,7 @@ from .iwq_client import IwqClient
 from .models import DispatchPlan, DispatcherError, ExecutionResult
 from .planner import DispatchPlanner
 from .registry import ToolRegistryClient
+from .substrates.bilterm import BiltermHttpClient
 from .tracker import emit_tracker_event
 
 
@@ -29,12 +30,14 @@ class DispatcherEngine:
         planner: DispatchPlanner | None = None,
         tracker_root: Path | None = None,
         max_consecutive_failures: int = 3,
+        bilterm_client: BiltermHttpClient | None = None,
     ) -> None:
         self.client = client
         self.registry = registry or ToolRegistryClient()
         self.planner = planner or DispatchPlanner(registry=self.registry)
         self.tracker_root = tracker_root or Path.cwd()
         self.max_consecutive_failures = max_consecutive_failures
+        self.bilterm_client = bilterm_client
 
     def doctor(self) -> dict[str, Any]:
         """Probe iwq, dboot-mcp, and ecosystem tools."""
@@ -139,6 +142,8 @@ class DispatcherEngine:
 
         hb_thread = threading.Thread(target=_hb_loop, daemon=True)
         hb_thread.start()
+        rpc_resp: dict[str, Any] | None = None
+        proc: subprocess.CompletedProcess[str] | None = None
         try:
             self.client.heartbeat(
                 idea_id=plan.idea_id,
@@ -155,9 +160,23 @@ class DispatcherEngine:
                 message=f"running {' '.join(plan.command_argv[:3])}",
             )
 
-            # Prefer bilterm playbook dispatch when bilterm binary is available and selected
+            # Prefer authenticated bilterm HTTP RPC when selected and reachable
             bilterm_path = plan.resolved_tools.get("bilterm")
-            if plan.substrate == "bilterm" and bilterm_path:
+            if (
+                plan.substrate == "bilterm"
+                and self.bilterm_client is not None
+                and self.bilterm_client.is_available()
+            ):
+                rpc_resp = self.bilterm_client.rpc(
+                    "playbook.run",
+                    {
+                        "name": f"iwq-{plan.workspace_slug}",
+                        "toml": plan.bilterm_playbook_toml,
+                        "idea_id": plan.idea_id,
+                        "worker_id": plan.worker_id,
+                    },
+                )
+            elif plan.substrate == "bilterm" and bilterm_path:
                 with tempfile.NamedTemporaryFile(
                     mode="w", suffix=".toml", prefix=f"iwq-{plan.workspace_slug}-", delete=False
                 ) as tf:
@@ -191,6 +210,28 @@ class DispatcherEngine:
                 summary={},
                 error_detail=f"heartbeat failed: {hb_errors[0]}",
             )
+        if rpc_resp is not None:
+            if "error" in rpc_resp:
+                return ExecutionResult(
+                    ok=False,
+                    dry_run=False,
+                    exit_code=1,
+                    summary={},
+                    error_detail=str(rpc_resp["error"]),
+                )
+            return ExecutionResult(
+                ok=True,
+                dry_run=False,
+                exit_code=0,
+                summary={
+                    "repo_path": plan.workspace_dir,
+                    "verify_passed": True,
+                    "artifact_paths": [plan.spec_file],
+                    "bilterm_coord": f"iwq-{plan.workspace_slug}",
+                    "transport": "bilterm-rpc",
+                },
+            )
+        assert proc is not None
         if proc.returncode != 0:
             err_tail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[-1000:]
             return ExecutionResult(

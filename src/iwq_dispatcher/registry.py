@@ -11,6 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Sequence
 
+from .http_util import urlopen_loopback_safe
 from .models import RegistryError, ToolCoordinate
 
 DEFAULT_DBOOT_MCP_URL = "http://127.0.0.1:8795/mcp"
@@ -72,10 +73,13 @@ class ToolRegistryClient:
         req = urllib.request.Request(self.dboot_mcp_url, data=payload, method="POST")
         req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urlopen_loopback_safe(req, timeout=self.timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 return "result" in data
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, json.JSONDecodeError):
+        except urllib.error.HTTPError as err:
+            err.close()
+            return False
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
             return False
 
     def _query_dboot_mcp(self, name: str) -> dict[str, Any] | None:
@@ -88,9 +92,12 @@ class ToolRegistryClient:
         req = urllib.request.Request(self.dboot_mcp_url, data=payload, method="POST")
         req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urlopen_loopback_safe(req, timeout=self.timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, json.JSONDecodeError):
+        except urllib.error.HTTPError as err:
+            err.close()
+            return None
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
             return None
         matches = data.get("result", {}).get("structuredContent", {}).get("matches", [])
         for m in matches:
