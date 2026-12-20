@@ -11,11 +11,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
+from unittest import mock
+
 from iwq_dispatcher.engine import DispatcherEngine  # noqa: E402
 from iwq_dispatcher.models import DispatcherError, RegistryError, ToolCoordinate  # noqa: E402
 from iwq_dispatcher.planner import DispatchPlanner  # noqa: E402
 from iwq_dispatcher.registry import DEFAULT_TOOLS, ToolRegistryClient, validate_safe_path  # noqa: E402
-from iwq_dispatcher.substrates.bilterm import BiltermHttpClient  # noqa: E402
+from iwq_dispatcher.substrates.bilterm import BiltermHttpClient, default_bilterm_token_path  # noqa: E402
 
 
 class _MockMcpHandler(BaseHTTPRequestHandler):
@@ -209,6 +211,23 @@ class RegistryAndSubstratesTest(unittest.TestCase):
             coord = reg_fb.resolve_tool("cvm")
             self.assertEqual(coord.source, "local-catalog")
             self.assertTrue(coord.available)
+
+    def test_bilterm_env_var_defaults(self) -> None:
+        with mock.patch.dict(
+            "os.environ",
+            {
+                "BILTERM_HTTP_URL": "http://127.0.0.1:8089/",
+                "BILTERM_TOKEN_FILE": "~/custom/bilterm.token",
+            },
+            clear=False,
+        ):
+            self.assertEqual(
+                default_bilterm_token_path(),
+                Path("~/custom/bilterm.token").expanduser(),
+            )
+            client = BiltermHttpClient()
+            self.assertEqual(client.base_url, "http://127.0.0.1:8089")
+            self.assertEqual(client.token_path, Path("~/custom/bilterm.token").expanduser())
 
     def test_unsafe_path_rejected_and_bilterm_token(self) -> None:
         with self.assertRaises(RegistryError):

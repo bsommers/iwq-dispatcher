@@ -67,6 +67,9 @@ def render_bilterm_playbook(
 
 def default_bilterm_token_path() -> Path:
     """Return standard runtime path for the bilterm HTTP daemon Bearer token."""
+    env_path = os.environ.get("BILTERM_TOKEN_FILE", "").strip()
+    if env_path:
+        return Path(os.path.expanduser(env_path))
     xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
     if xdg:
         return Path(xdg) / "bilterm" / "bilterm-http.token"
@@ -74,17 +77,17 @@ def default_bilterm_token_path() -> Path:
 
 
 class BiltermHttpClient:
-    """Authenticated JSON-RPC 2.0 HTTP client for bilterm daemon (127.0.0.1:8088)."""
+    """Authenticated JSON-RPC 2.0 HTTP client for bilterm daemon (default 127.0.0.1:8088)."""
 
     def __init__(
         self,
         *,
-        base_url: str = "http://127.0.0.1:8088",
+        base_url: str | None = None,
         token: str | None = None,
         token_path: Path | None = None,
         timeout: float = 3.0,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
+        self.base_url = (base_url or os.environ.get("BILTERM_HTTP_URL") or "http://127.0.0.1:8088").rstrip("/")
         self._explicit_token = token
         self.token_path = token_path or default_bilterm_token_path()
         self.timeout = timeout
