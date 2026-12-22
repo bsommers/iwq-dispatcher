@@ -132,6 +132,36 @@ def _verify_stale_complete_409(base_url: str, idea_id: str, worker_id: str, stal
             err.close()
 
 
+class _CountingBiltermClient(BiltermHttpClient):
+    """Wraps a live BiltermHttpClient to count playbook.run RPCs and use a safe no-spawn playbook."""
+
+    def __init__(self, inner: BiltermHttpClient) -> None:
+        super().__init__(
+            base_url=inner.base_url,
+            token=inner._explicit_token,
+            token_path=inner.token_path,
+            timeout=inner.timeout,
+        )
+        self._lock = threading.Lock()
+        self.playbook_calls = 0
+
+    def rpc(self, method: str, params: dict[str, Any] | None = None, req_id: int = 1) -> dict[str, Any]:
+        call_params = dict(params or {})
+        if method == "playbook.run":
+            pb_name = str(call_params.get("name") or "iwq-live-soak")
+            call_params["toml"] = (
+                f"name = {json.dumps(pb_name)}\n\n"
+                "[[steps]]\n"
+                'action = "colon"\n'
+                'command = ":agent enable on"\n'
+            )
+        resp = super().rpc(method, call_params, req_id=req_id)
+        if method == "playbook.run" and "error" not in resp:
+            with self._lock:
+                self.playbook_calls += 1
+        return resp
+
+
 def _write_token_0600(path: Path, token: str) -> None:
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
@@ -173,6 +203,14 @@ def run_soak(*, jobs: int, concurrency: int, ttl: int, mode: str) -> dict[str, A
                         base_url=f"http://127.0.0.1:{b_port}",
                         token_path=token_path,
                     )
+                    registry = _BiltermOnlyRegistry()
+                elif mode == "live-bilterm":
+                    live_client = BiltermHttpClient()
+                    if not live_client.is_available():
+                        raise RuntimeError(
+                            f"live bilterm daemon unavailable at {live_client.base_url} (token: {live_client.token_path})"
+                        )
+                    bilterm_client = _CountingBiltermClient(live_client)
                     registry = _BiltermOnlyRegistry()
 
                 # Expired-lease fencing check on an isolated sentinel idea
@@ -300,7 +338,11 @@ def run_soak(*, jobs: int, concurrency: int, ttl: int, mode: str) -> dict[str, A
         gc.collect()
         resource_warnings = sum(1 for w in caught if issubclass(w.category, ResourceWarning))
 
-    bilterm_rpc_calls = int(bilterm_state.get("playbook_calls", 0))
+    bilterm_rpc_calls = (
+        bilterm_client.playbook_calls
+        if isinstance(bilterm_client, _CountingBiltermClient)
+        else int(bilterm_state.get("playbook_calls", 0))
+    )
     ok = (
         completed == jobs
         and stats.get("failed", 0) == 0
@@ -310,7 +352,7 @@ def run_soak(*, jobs: int, concurrency: int, ttl: int, mode: str) -> dict[str, A
         and zero_duplicate_claims
         and zero_stuck_leases
         and ledger_verified
-        and (mode != "mock-bilterm" or bilterm_rpc_calls == jobs)
+        and (mode not in {"mock-bilterm", "live-bilterm"} or bilterm_rpc_calls == jobs)
     )
     return {
         "ok": ok,
@@ -333,7 +375,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--ttl", type=int, default=10)
-    parser.add_argument("--mode", choices=("dry-run", "mock-bilterm"), default="dry-run")
+    parser.add_argument("--mode", choices=("dry-run", "mock-bilterm", "live-bilterm"), default="dry-run")
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
 
